@@ -3,7 +3,9 @@ package com.student.attendance.portal.identity.service;
 import com.student.attendance.portal.identity.domain.Department;
 import com.student.attendance.portal.identity.domain.User;
 import com.student.attendance.portal.identity.domain.event.UserCreatedEvent;
+import com.student.attendance.portal.identity.domain.event.UserUpdatedEvent;
 import com.student.attendance.portal.identity.dto.CreateUserRequest;
+import com.student.attendance.portal.identity.dto.UpdateUserRequest;
 import com.student.attendance.portal.identity.dto.UserResponse;
 import com.student.attendance.portal.identity.repository.DepartmentRepository;
 import com.student.attendance.portal.identity.repository.UserRepository;
@@ -15,6 +17,9 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
+import java.util.List;
+
 @Service
 @RequiredArgsConstructor
 public class UserService {
@@ -25,8 +30,8 @@ public class UserService {
     private final ApplicationEventPublisher eventPublisher;
 
     @Transactional
-    public UserResponse createUser(CreateUserRequest request){
-        if (userRepository.existsByEmail(request.getEmail())){
+    public UserResponse createUser(CreateUserRequest request) {
+        if (userRepository.existsByEmail(request.getEmail())) {
             throw new ConflictException("Email already registered");
         }
 
@@ -46,6 +51,59 @@ public class UserService {
         eventPublisher.publishEvent(
                 new UserCreatedEvent(user.getId(), user.getName(), user.getRole().name(), user.getDepartmentId())
         );
+
+        return toResponse(user, department.getName());
+    }
+
+    @Transactional
+    public List<UserResponse> getAllUsers() {
+        return userRepository.findAll()
+                .stream()
+                .map(user -> toResponse(user, null)).toList();
+    }
+
+    @Transactional
+    public UserResponse userUpdate(Long id, UpdateUserRequest request) {
+        User user = userRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+
+        userRepository.findByEmail(request.getEmail())
+                .filter(existing -> !existing.getId().equals(id))
+                .ifPresent(existing -> {
+                    throw new ConflictException("Email already registered");
+                });
+        Department department = departmentRepository.findById(request.getDepartmentId())
+                .orElseThrow(() -> new ResourceNotFoundException("Department not found"));
+
+        List<String> changedFields = new ArrayList<>();
+
+        if (!user.getName().equals(request.getName())) {
+            changedFields.add("name");
+            user.setName(request.getName());
+        }
+
+        if (!user.getEmail().equals(request.getEmail())) {
+            changedFields.add("email");
+            user.setEmail(request.getEmail());
+        }
+
+        if (!user.getDepartmentId().equals(request.getDepartmentId())) {
+            changedFields.add("departmentId");
+            user.setDepartmentId(request.getDepartmentId());
+        }
+
+        if (!user.getIsActive().equals(request.getIsActive())) {
+            changedFields.add("isActive");
+            user.setIsActive(request.getIsActive());
+        }
+
+        user = userRepository.save(user);
+
+        if (!changedFields.isEmpty()) {
+            eventPublisher.publishEvent(
+                    new UserUpdatedEvent(user.getId(), changedFields)
+            );
+        }
 
         return toResponse(user, department.getName());
     }
